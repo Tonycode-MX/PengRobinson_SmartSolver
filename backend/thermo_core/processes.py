@@ -1,5 +1,6 @@
 import numpy as np
 import scipy.optimize as opt
+import CoolProp.CoolProp as CP
 from typing import Dict, List, Any, Tuple
 
 from .eos import (
@@ -81,23 +82,100 @@ def _calculate_residual_properties(
         raise ValueError("Pressure, temperature, and molar volume must be strictly positive after conversion to SI.")
 
     a_m, b_m, da_dT_m = calculate_pr_parameters(temperature, 'K', fluids, fractions, kij_matrix)
+    if volume <= b_m:
+        raise ValueError(
+            f"Physically impossible state: Molar volume (V = {volume:.5e}) "
+            f"must be strictly greater than the mixture co-volume (b_m = {b_m:.5e})."
+        )
+
     Z = (pressure * volume) / (UNIVERSAL_GAS_CONSTANT * temperature)
-    
+    B_coeff = (b_m * pressure) / (UNIVERSAL_GAS_CONSTANT * temperature)
+    if Z - B_coeff <= 0:
+        raise ValueError(
+            f"Physically impossible state: (Z - B) = {Z - B_coeff:.5e} must be strictly positive."
+        )
+
     sqrt2 = np.sqrt(2.0)
     ln_term = np.log((volume + b_m * (1.0 + sqrt2)) / (volume + b_m * (1.0 - sqrt2)))
-    
+
     # Enthalpy Residual (H^R) analytical expression
     h_res = (UNIVERSAL_GAS_CONSTANT * temperature * (Z - 1.0) + 
              (temperature * da_dT_m - a_m) / (2.0 * sqrt2 * b_m) * ln_term)
-    
+
     # Entropy Residual (S^R) analytical expression
-    s_res = (UNIVERSAL_GAS_CONSTANT * np.log(Z - (b_m * pressure / (UNIVERSAL_GAS_CONSTANT * temperature))) + 
+    s_res = (UNIVERSAL_GAS_CONSTANT * np.log(Z - B_coeff) + 
              da_dT_m / (2.0 * sqrt2 * b_m) * ln_term)
-    
+
     # Gibbs Free Energy Residual (G^R = H^R - T*S^R)
     g_res = h_res - temperature * s_res
-    
+
     return h_res, s_res, g_res
+
+
+# Precompute 12-point Gauss-Legendre nodes & weights on [-1, 1] for fast, high-accuracy Cp^ig integration
+_GL_NODES, _GL_WEIGHTS = np.polynomial.legendre.leggauss(12)
+
+
+def _mixture_ideal_gas_cp_molar(
+    temperature_K: float,
+    fluids: List[str],
+    fractions: List[float],
+) -> float:
+    """
+    Computes the ideal-gas molar heat capacity Cp^ig(T) [J/(mol*K)] of a fluid mixture
+    using CoolProp's ideal-gas Helmholtz correlations (Cp0molar).
+    """
+    cp_mix = 0.0
+    for fluid, x_i in zip(fluids, fractions):
+        # Cp0molar depends only on temperature; low reference pressure avoids saturation edge cases
+        cp_i = float(CP.PropsSI("Cp0molar", "T", temperature_K, "P", 1.0, fluid))
+        cp_mix += x_i * cp_i
+    return cp_mix
+
+
+def _ideal_gas_changes(
+    t_start: float,
+    t_end: float,
+    p_start: float,
+    p_end: float,
+    fluids: List[str],
+    fractions: List[float],
+) -> Tuple[float, float, float]:
+    """
+    Computes exact ideal-gas property changes between (t_start, p_start) and (t_end, p_end):
+        - delta_h_ig = integral_{t_start}^{t_end} Cp^ig(T) dT                     [J/mol]
+        - delta_s_ig = integral_{t_start}^{t_end} (Cp^ig(T)/T) dT - R*ln(P2/P1)  [J/(mol*K)]
+        - delta_u_ig = delta_h_ig - R * (t_end - t_start)                         [J/mol]
+    """
+    if np.isclose(t_start, t_end):
+        delta_h_ig = 0.0
+        delta_s_ig_t = 0.0
+    else:
+        half_span = 0.5 * (t_end - t_start)
+        midpoint = 0.5 * (t_end + t_start)
+        t_points = midpoint + half_span * _GL_NODES
+        cp_values = np.array(
+            [_mixture_ideal_gas_cp_molar(float(t), fluids, fractions) for t in t_points]
+        )
+        delta_h_ig = float(half_span * np.sum(_GL_WEIGHTS * cp_values))
+        delta_s_ig_t = float(half_span * np.sum(_GL_WEIGHTS * (cp_values / t_points)))
+
+    delta_s_ig = delta_s_ig_t - UNIVERSAL_GAS_CONSTANT * float(np.log(p_end / p_start))
+    delta_u_ig = delta_h_ig - UNIVERSAL_GAS_CONSTANT * (t_end - t_start)
+    return delta_h_ig, delta_s_ig, delta_u_ig
+
+
+def _get_fluid_temp_bounds(fluids: List[str]) -> Tuple[float, float]:
+    """Returns safe (T_min, T_max) bounds in Kelvin supported by CoolProp for all mixture fluids."""
+    t_mins, t_maxs = [], []
+    for fluid in fluids:
+        try:
+            t_mins.append(float(CP.PropsSI("Tmin", fluid)))
+            t_maxs.append(float(CP.PropsSI("Tmax", fluid)))
+        except ValueError:
+            t_mins.append(50.0)
+            t_maxs.append(3000.0)
+    return max(max(t_mins), 10.0), min(min(t_maxs), 5000.0)
 
 
 def simulate_isobaric_process(
@@ -116,8 +194,8 @@ def simulate_isobaric_process(
     Simulates an isobaric (constant pressure) thermodynamic heating or cooling trajectory.
 
     This function calculates the evolution of the compressibility factor (Z), 
-    molar volume (V), and the relative changes in residual enthalpy (\Delta H^R), 
-    residual entropy (\Delta S^R), and residual Gibbs free energy (\Delta G^R)
+    molar volume (V), and the relative changes in residual enthalpy (ΔH^R),
+    residual entropy (ΔS^R), and residual Gibbs free energy (ΔG^R)
     across a defined temperature range.
 
     Args:
@@ -208,8 +286,8 @@ def simulate_isothermal_process(
     Simulates an isothermal (constant temperature) thermodynamic trajectory.
 
     This function calculates the evolution of the compressibility factor (Z), 
-    molar volume (V), and the relative changes in residual enthalpy (\Delta H^R), 
-    residual entropy (\Delta S^R), and residual Gibbs free energy (\Delta G^R)
+    molar volume (V), and the relative changes in residual enthalpy (ΔH^R),
+    residual entropy (ΔS^R), and residual Gibbs free energy (ΔG^R)
     across a defined pressure range. 
 
     Tracking the shifts in these properties, particularly Gibbs Free Energy, is 
@@ -304,9 +382,9 @@ def simulate_isochoric_process(
     Simulates an isochoric (constant molar volume) thermodynamic heating or cooling trajectory.
 
     This function evaluates the evolution of absolute pressure (P), compressibility 
-    factor (Z), and the relative changes in residual internal energy (\Delta U^R), 
-    residual enthalpy (\Delta H^R), residual entropy (\Delta S^R), residual Gibbs 
-    Free Energy (\Delta G^R), and residual Helmholtz Free Energy (\Delta A^R) across 
+    factor (Z), and the relative changes in residual internal energy (ΔU^R),
+    residual enthalpy (ΔH^R), residual entropy (ΔS^R), residual Gibbs
+    Free Energy (ΔG^R), and residual Helmholtz Free Energy (ΔA^R) across 
     a defined temperature range.
 
     Args:
@@ -418,15 +496,17 @@ def simulate_adiabatic_process(
     """
     Simulates a reversible adiabatic (isentropic) thermodynamic trajectory.
 
-    This function calculates the temperature profile of a fluid undergoing an 
-    adiabatic compression or expansion where the entropy change is zero (\Delta S = 0). 
-    It uses a numerical root-finding algorithm (Secant method) to iteratively solve 
-    for the exact temperature at each pressure step that maintains the initial 
-    residual entropy.
+    This function calculates the temperature profile of a fluid undergoing an
+    adiabatic compression or expansion where the total entropy change is zero
+    (ΔS_total = ΔS^ig + ΔS^R = 0). It evaluates ideal-gas heat capacity integrals
+    using CoolProp (Cp0molar) with 12-point Gauss-Legendre quadrature, combines
+    them with analytical Peng-Robinson residual departures, and solves for the
+    exact isentropic temperature at each pressure step using Brent's method (brentq).
 
-    It comprehensively tracks the evolution of the compressibility factor (Z), 
-    molar volume (V), steady-flow work, and all relative changes in residual 
-    properties (\Delta H^R, \Delta S^R, \Delta G^R, \Delta U^R, \Delta A^R).
+    It comprehensively tracks the evolution of the compressibility factor (Z),
+    molar volume (V), steady-flow work (-ΔH_total), total energy shifts
+    (ΔH_total, ΔU_total, ΔS_total), and residual property shifts
+    (ΔH^R, ΔS^R, ΔG^R, ΔU^R, ΔA^R).
 
     Args:
         p_start_val (float): The numerical value of the initial absolute pressure.
@@ -469,75 +549,140 @@ def simulate_adiabatic_process(
 
     if p_start <= 0 or p_end <= 0 or t_start <= 0:
         raise ValueError("Pressures and Initial Temperature must be strictly positive.")
-        
+
     p_space = np.linspace(p_start, p_end, points)
-    
+    t_min_bound, t_max_bound = _get_fluid_temp_bounds(fluids)
+
     # --- Initial State Calculations ---
     v_init = calculate_volume(p_start, 'Pa', t_start, 'K', fluids, fractions, kij_matrix)
     z_init = (p_start * v_init) / (UNIVERSAL_GAS_CONSTANT * t_start)
-    h_init, s_target, g_init = _calculate_residual_properties(p_start, 'Pa', t_start, 'K', v_init, 'm^3/mol', fluids, fractions, kij_matrix)
-    
-    u_init = h_init - UNIVERSAL_GAS_CONSTANT * t_start * (z_init - 1.0)
-    a_init = u_init - t_start * s_target
-    
+    h_res_init, s_res_init, g_res_init = _calculate_residual_properties(
+        p_start, 'Pa', t_start, 'K', v_init, 'm^3/mol', fluids, fractions, kij_matrix
+    )
+
+    u_res_init = h_res_init - UNIVERSAL_GAS_CONSTANT * t_start * (z_init - 1.0)
+    a_res_init = u_res_init - t_start * s_res_init
+
     z_factors: List[float] = []
     volumes: List[float] = []
     temperatures: List[float] = []
     work_produced: List[float] = []
-    
+
     delta_H: List[float] = []
     delta_S: List[float] = []
     delta_G: List[float] = []
     delta_U: List[float] = []
     delta_A: List[float] = []
-    
-    t_guess = t_start
-    
-    # --- Trajectory Calculations ---
-    for p in p_space:
-        def entropy_objective(t_est: float) -> float:
-            if t_est <= 0:
-                return 1e9
-            try:
-                v_est = calculate_volume(p, 'Pa', t_est, 'K', fluids, fractions, kij_matrix)
-                _, s_est, _ = _calculate_residual_properties(p, 'Pa', t_est, 'K', v_est, 'm^3/mol', fluids, fractions, kij_matrix)
-                return s_est - s_target
-            except ValueError:
-                return 1e9
+    delta_H_total_list: List[float] = []
+    delta_U_total_list: List[float] = []
+    delta_S_total_list: List[float] = []
 
-        sol = opt.root_scalar(
-            entropy_objective, 
-            x0=t_guess, 
-            x1=t_guess + 1.0, 
-            method='secant', 
-            xtol=1e-5, 
-            maxiter=50
-        )
-        
-        if not sol.converged:
-            raise ValueError(f"Isentropic convergence failure at pressure P={p:.2e} Pa.")
-            
-        t_real = float(sol.root)
+    t_prev = t_start
+    p_prev = p_start
+
+    # --- Trajectory Calculations ---
+    for idx, p in enumerate(p_space):
+        if idx == 0:
+            t_real = t_start
+        else:
+            def total_entropy_objective(t_est: float) -> float:
+                v_est = calculate_volume(p, 'Pa', t_est, 'K', fluids, fractions, kij_matrix)
+                _, s_res_est, _ = _calculate_residual_properties(
+                    p, 'Pa', t_est, 'K', v_est, 'm^3/mol', fluids, fractions, kij_matrix
+                )
+                _, delta_s_ig, _ = _ideal_gas_changes(
+                    t_start, t_est, p_start, p, fluids, fractions
+                )
+                return delta_s_ig + (s_res_est - s_res_init)
+
+            # Seed guess using local ideal-gas isentropic relation: T2 = T1 * (P2/P1)^(R/Cp)
+            cp_local = _mixture_ideal_gas_cp_molar(
+                min(max(t_prev, t_min_bound), t_max_bound), fluids, fractions
+            )
+            gamma_exp = UNIVERSAL_GAS_CONSTANT / max(cp_local, UNIVERSAL_GAS_CONSTANT * 1.1)
+            t_guess = t_prev * float((p / p_prev) ** gamma_exp)
+            t_guess = min(max(t_guess, t_min_bound * 1.01), t_max_bound * 0.99)
+
+            # Expand bracket around t_guess until root is bracketed (f(t_low) <= 0 <= f(t_high))
+            span = max(0.05 * t_guess, 5.0)
+            t_low = max(t_min_bound, t_guess - span)
+            t_high = min(t_max_bound, t_guess + span)
+
+            f_low = total_entropy_objective(t_low)
+            f_high = total_entropy_objective(t_high)
+
+            for _ in range(25):
+                if f_low <= 0.0 <= f_high:
+                    break
+                if f_low > 0.0:
+                    t_high, f_high = t_low, f_low
+                    t_low = max(t_min_bound, t_low * 0.8)
+                    f_low = total_entropy_objective(t_low)
+                elif f_high < 0.0:
+                    t_low, f_low = t_high, f_high
+                    t_high = min(t_max_bound, t_high * 1.25)
+                    f_high = total_entropy_objective(t_high)
+
+            if f_low * f_high > 0.0:
+                raise ValueError(
+                    f"Isentropic temperature could not be bracketed at P={p:.2e} Pa "
+                    f"within [{t_min_bound:.1f} K, {t_max_bound:.1f} K]."
+                )
+
+            sol = opt.root_scalar(
+                total_entropy_objective,
+                bracket=[t_low, t_high],
+                method="brentq",
+                xtol=1e-6,
+                maxiter=100,
+            )
+
+            if not sol.converged:
+                raise ValueError(f"Isentropic convergence failure at pressure P={p:.2e} Pa.")
+
+            t_real = float(sol.root)
+
         v_real = calculate_volume(p, 'Pa', t_real, 'K', fluids, fractions, kij_matrix)
         z_real = (p * v_real) / (UNIVERSAL_GAS_CONSTANT * t_real)
-        h_real, s_real, g_real = _calculate_residual_properties(p, 'Pa', t_real, 'K', v_real, 'm^3/mol', fluids, fractions, kij_matrix)
-        
-        u_real = h_real - UNIVERSAL_GAS_CONSTANT * t_real * (z_real - 1.0)
-        a_real = u_real - t_real * s_real
-        
+        h_res_real, s_res_real, g_res_real = _calculate_residual_properties(
+            p, 'Pa', t_real, 'K', v_real, 'm^3/mol', fluids, fractions, kij_matrix
+        )
+
+        u_res_real = h_res_real - UNIVERSAL_GAS_CONSTANT * t_real * (z_real - 1.0)
+        a_res_real = u_res_real - t_real * s_res_real
+
+        delta_h_ig, delta_s_ig, delta_u_ig = _ideal_gas_changes(
+            t_start, t_real, p_start, p, fluids, fractions
+        )
+
+        d_h_res = float(h_res_real - h_res_init)
+        d_s_res = float(s_res_real - s_res_init)
+        d_g_res = float(g_res_real - g_res_init)
+        d_u_res = float(u_res_real - u_res_init)
+        d_a_res = float(a_res_real - a_res_init)
+
+        d_h_total = float(delta_h_ig + d_h_res)
+        d_u_total = float(delta_u_ig + d_u_res)
+        d_s_total = float(delta_s_ig + d_s_res)
+
         temperatures.append(t_real)
-        volumes.append(v_real)
-        z_factors.append(z_real)
-        work_produced.append(float(h_init - h_real))
-        
-        delta_H.append(float(h_real - h_init))
-        delta_S.append(float(s_real - s_target))
-        delta_G.append(float(g_real - g_init))
-        delta_U.append(float(u_real - u_init))
-        delta_A.append(float(a_real - a_init))
-        
-        t_guess = t_real
-        
+        volumes.append(float(v_real))
+        z_factors.append(float(z_real))
+        # Steady-flow reversible adiabatic work produced: w_s = -ΔH_total (positive for expansion, negative for compression)
+        work_produced.append(float(-d_h_total))
+
+        delta_H.append(d_h_res)
+        delta_S.append(d_s_res)
+        delta_G.append(d_g_res)
+        delta_U.append(d_u_res)
+        delta_A.append(d_a_res)
+        delta_H_total_list.append(d_h_total)
+        delta_U_total_list.append(d_u_total)
+        delta_S_total_list.append(d_s_total)
+
+        t_prev = t_real
+        p_prev = float(p)
+
     return {
         "process": "Adiabatic",
         "x_axis_name": "Pressure (Pa)",
@@ -546,9 +691,12 @@ def simulate_adiabatic_process(
         "volumes_m3_mol": volumes,
         "temperatures_K": temperatures,
         "work_produced_J_mol": work_produced,
+        "delta_H_total_J_mol": delta_H_total_list,
+        "delta_U_total_J_mol": delta_U_total_list,
+        "delta_S_total_J_mol_K": delta_S_total_list,
         "delta_H_J_mol": delta_H,
         "delta_S_J_mol_K": delta_S,
         "delta_G_J_mol": delta_G,
         "delta_U_J_mol": delta_U,
-        "delta_A_J_mol": delta_A
+        "delta_A_J_mol": delta_A,
     }

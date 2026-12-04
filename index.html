@@ -1,0 +1,866 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PR-SmartSolver Desktop</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.plot.ly/plotly-2.24.1.min.js"></script>
+
+    <style>
+        ::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #09090b;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #27272a;
+            border-radius: 4px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #3f3f46;
+        }
+        .glass-panel {
+            background: rgba(18, 18, 22, 0.85);
+            backdrop-filter: blur(14px);
+            -webkit-backdrop-filter: blur(14px);
+        }
+        .provider-card-dragging {
+            opacity: 0.45;
+            transform: scale(0.98);
+        }
+        .provider-card-dragover {
+            border-color: #10b981 !important;
+            box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.25);
+        }
+    </style>
+</head>
+<body class="bg-zinc-950 text-zinc-100 font-sans h-screen flex flex-col overflow-hidden antialiased selection:bg-emerald-500/20 selection:text-emerald-400">
+
+    <header class="glass-panel border-b border-zinc-800/80 p-3.5 shadow-xl shadow-black/30 flex-none sticky top-0 z-50">
+        <div class="container mx-auto flex justify-between items-center px-2">
+            <div class="flex items-center space-x-3">
+                <div class="h-8 w-8 rounded-lg bg-gradient-to-tr from-emerald-500 to-teal-400 flex items-center justify-center shadow-lg shadow-emerald-500/10">
+                    <span class="text-zinc-950 font-black font-mono text-sm">PR</span>
+                </div>
+                <div>
+                    <h1 class="text-base font-bold bg-gradient-to-r from-zinc-50 to-zinc-300 bg-clip-text text-transparent tracking-wide">PR-SmartSolver</h1>
+                    <p class="text-[10px] text-zinc-500 font-mono tracking-wider -mt-1 uppercase">Peng-Robinson EOS Multi-Agent Simulator</p>
+                </div>
+            </div>
+
+            <div class="flex items-center space-x-3 relative" id="api-keys-menu-wrapper">
+                <!-- Dropdown trigger button -->
+                <button type="button" id="api-keys-toggle-btn"
+                        class="flex items-center space-x-2.5 text-xs font-mono bg-zinc-900 hover:bg-zinc-800/90 border border-zinc-700/80 hover:border-emerald-500/50 text-zinc-200 px-3.5 py-1.5 rounded-lg transition-all shadow-md">
+                    <span id="api-status-dot" class="h-2 w-2 rounded-full bg-amber-400 animate-pulse"></span>
+                    <span id="api-status-label">Cargando API Keys...</span>
+                    <svg id="api-chevron-icon" class="w-3.5 h-3.5 text-zinc-400 transition-transform duration-200" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />
+                    </svg>
+                </button>
+
+                <span class="text-xs font-mono bg-zinc-900/70 border border-zinc-800 text-zinc-500 px-2.5 py-1.5 rounded-lg hidden sm:inline-block">v2.1-BYOK</span>
+
+                <!-- Dropdown panel for 4 API keys, model selectors, and drag-and-drop priority -->
+                <div id="api-keys-dropdown"
+                     class="hidden absolute right-0 top-full mt-2.5 w-[490px] max-w-[94vw] max-h-[82vh] bg-zinc-950/95 border border-zinc-800 rounded-2xl shadow-2xl shadow-black/70 backdrop-blur-xl flex flex-col overflow-hidden z-50">
+
+                    <div class="px-4 py-3.5 border-b border-zinc-800/90 bg-zinc-900/70 flex items-start justify-between gap-3 flex-none">
+                        <div>
+                            <h2 class="text-xs font-bold text-zinc-100 tracking-wide uppercase font-mono flex items-center gap-2">
+                                <span>Llaves API &amp; Prioridad de Modelos</span>
+                                <span id="active-count-badge" class="text-[10px] px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-300 font-semibold">0/4</span>
+                            </h2>
+                            <p class="text-[11px] text-zinc-400 mt-1 leading-snug">
+                                Configura al menos 1 servicio. Arrastra los activos para definir el orden de uso: si se agotan los tokens del primero, pasará automáticamente al siguiente.
+                            </p>
+                        </div>
+                        <button type="button" id="close-dropdown-btn" class="text-zinc-500 hover:text-zinc-200 p-1 rounded-md hover:bg-zinc-800 transition-colors" title="Cerrar">
+                            <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+                            </svg>
+                        </button>
+                    </div>
+
+                    <!-- Feedback banner inside dropdown -->
+                    <div id="settings-feedback" class="hidden mx-4 mt-3 px-3 py-2 rounded-lg text-[11px] font-medium border flex-none"></div>
+
+                    <!-- Mandatory key notice when 0 keys are configured -->
+                    <div id="no-key-warning" class="hidden mx-4 mt-3 px-3 py-2.5 rounded-lg text-[11px] bg-amber-500/10 border border-amber-500/30 text-amber-300 flex-none">
+                        <strong>Requisito:</strong> Ingresa y verifica al menos una llave (Groq, Gemini, ChatGPT o Claude) para habilitar el simulador. Tus llaves se guardan localmente en tu equipo.
+                    </div>
+
+                    <div class="p-4 overflow-y-auto space-y-4 flex-1">
+                        <!-- Active / Draggable providers -->
+                        <div>
+                            <div class="flex items-center justify-between mb-2">
+                                <span class="text-[10px] font-mono uppercase tracking-widest text-emerald-400 font-semibold">
+                                    Activos · Orden de Prioridad (arrastra para reordenar)
+                                </span>
+                                <span class="text-[10px] text-zinc-500 font-mono">1º = Principal</span>
+                            </div>
+                            <div id="active-providers-list" class="space-y-2.5"></div>
+                            <div id="active-empty-state" class="hidden text-center py-4 px-3 rounded-xl border border-dashed border-zinc-800 bg-zinc-900/30 text-[11px] text-zinc-500">
+                                Aún no tienes llaves activas. Agrega tu primera llave en la sección inferior.
+                            </div>
+                        </div>
+
+                        <!-- Locked / Unconfigured providers -->
+                        <div id="locked-providers-section">
+                            <div class="flex items-center justify-between mb-2 pt-2 border-t border-zinc-800/80">
+                                <span class="text-[10px] font-mono uppercase tracking-widest text-zinc-500 font-semibold flex items-center gap-1.5">
+                                    <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+                                    </svg>
+                                    Bloqueados · Sin llave configurada
+                                </span>
+                                <span class="text-[10px] text-zinc-600 font-mono">No reordenables</span>
+                            </div>
+                            <div id="locked-providers-list" class="space-y-2.5"></div>
+                        </div>
+                    </div>
+
+                    <div class="px-4 py-2.5 border-t border-zinc-900 bg-zinc-900/50 flex items-center justify-between text-[10px] text-zinc-500 font-mono flex-none">
+                        <span id="config-path-hint" class="truncate max-w-[360px]" title="Ruta local de configuración">Guardado local seguro</span>
+                        <span class="text-emerald-500/80">Solo local</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <main class="flex-1 flex overflow-hidden">
+
+        <section class="w-[35%] flex flex-col border-r border-zinc-900 bg-zinc-900/40 flex-none overflow-hidden">
+
+            <div id="chat-container" class="flex-1 p-6 overflow-y-auto space-y-6 bg-gradient-to-b from-transparent to-zinc-950/20">
+                <div class="flex items-start space-x-3">
+                    <div class="h-7 w-7 rounded-md bg-zinc-800 border border-zinc-700 flex items-center justify-center shadow flex-none">
+                        <span class="text-[10px] font-bold text-emerald-400 font-mono">AI</span>
+                    </div>
+                    <div class="bg-zinc-900/90 text-zinc-200 p-3.5 rounded-r-xl rounded-bl-xl max-w-[85%] text-xs shadow-md border border-zinc-800 leading-relaxed font-normal">
+                        Bienvenido a <b class="text-emerald-400 font-semibold">PR-SmartSolver</b>. Describe un proceso isotérmico, isobárico, isocórico o adiabático (isentrópico) para gases puros o mezclas usando la Ecuación de Estado de Peng-Robinson.
+                    </div>
+                </div>
+            </div>
+
+            <div class="h-52 bg-zinc-950 border-t border-zinc-900 flex flex-col flex-none shadow-2xl">
+                <div class="bg-zinc-900/60 px-4 py-2 border-b border-zinc-950 flex items-center justify-between flex-none">
+                    <div class="flex items-center space-x-1.5">
+                        <span class="w-2.5 h-2.5 rounded-full bg-red-500/70 inline-block"></span>
+                        <span class="w-2.5 h-2.5 rounded-full bg-yellow-500/70 inline-block"></span>
+                        <span class="w-2.5 h-2.5 rounded-full bg-green-500/70 inline-block"></span>
+                    </div>
+                    <span class="text-[10px] text-zinc-500 font-mono tracking-widest uppercase">Core Log Console</span>
+                    <div class="w-10"></div>
+                </div>
+                <div id="terminal-logs" class="p-4 font-mono text-[11px] text-zinc-400 overflow-y-auto flex-1 space-y-1.5 leading-relaxed bg-black/30">
+                    <div class="text-zinc-600 font-semibold border-b border-zinc-900 pb-1 mb-2 tracking-wider">[SYSTEM EXECUTION LOGS]</div>
+                    <div class="text-zinc-500">&gt; Inicializando motor Peng-Robinson EOS y gestor local de API keys...</div>
+                </div>
+            </div>
+
+            <div class="p-4 bg-zinc-950 border-t border-zinc-900 flex-none">
+                <form id="agent-prompt-form" class="flex items-center space-x-2 relative bg-zinc-900 border border-zinc-800 focus-within:border-emerald-500/40 focus-within:ring-1 focus-within:ring-emerald-500/20 rounded-xl px-3 py-1.5 transition-all duration-300">
+                    <input type="text" id="user-prompt-input" autocomplete="off"
+                           placeholder="Ej: Expansión adiabática de 75% agua y 25% CO2 de 5 MPa a 1.5 MPa a 600 K..."
+                           class="flex-1 bg-transparent px-2 py-1.5 text-xs text-zinc-100 focus:outline-none placeholder-zinc-500 font-sans disabled:opacity-50">
+                    <button type="submit" id="send-prompt-btn" class="bg-emerald-500 hover:bg-emerald-400 disabled:bg-zinc-700 disabled:text-zinc-400 disabled:cursor-not-allowed text-zinc-950 font-bold px-4 py-2 rounded-lg text-xs transition-all duration-200 shadow-md shadow-emerald-500/10 active:scale-95 flex-none font-sans uppercase tracking-wider">
+                        Enviar
+                    </button>
+                </form>
+            </div>
+        </section>
+
+        <section class="w-[65%] bg-zinc-950 p-6 flex flex-col overflow-hidden relative">
+            <div class="absolute inset-0 bg-[linear-gradient(to_right,#18181b_1px,transparent_1px),linear-gradient(to_bottom,#18181b_1px,transparent_1px)] bg-[size:4rem_4rem] [mask-image:radial-gradient(ellipse_60%_50%_at_50%_50%,#000_70%,transparent_100%)] pointer-events-none opacity-30"></div>
+
+            <div class="w-full flex justify-between items-center mb-4 pb-3 border-b border-zinc-900 flex-none relative z-10">
+                <div class="flex items-center space-x-2">
+                    <span class="h-1.5 w-1.5 rounded-full bg-teal-400"></span>
+                    <h2 class="text-xs font-semibold uppercase tracking-widest text-zinc-400 font-mono">Dynamic Analytics Visualization Canvas</h2>
+                </div>
+                <div class="text-[10px] text-zinc-500 font-mono border border-zinc-800 px-2.5 py-0.5 rounded bg-zinc-900/50">Plotly.js Renderer v2.24</div>
+            </div>
+
+            <div id="plotly-viewport-canvas" class="w-full flex-1 bg-zinc-900/20 border border-zinc-900/80 rounded-2xl flex flex-col p-4 shadow-2xl relative z-10 backdrop-blur-sm overflow-hidden">
+
+                <div id="canvas-placeholder" class="m-auto text-center space-y-3 p-8 border border-dashed border-zinc-800 rounded-xl bg-zinc-950/40 max-w-sm">
+                    <svg class="mx-auto h-8 w-8 text-zinc-700 animate-pulse" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M3.75 3v16.5M21 19.5H3.75M6.75 12l3-3 4.5 4.5 4.5-4.5" />
+                    </svg>
+                    <div class="space-y-1">
+                        <p class="text-zinc-500 text-xs font-medium font-mono uppercase tracking-wider">Esperando Ejecución</p>
+                        <p class="text-zinc-600 text-[11px] font-sans leading-relaxed">Las curvas de estado termodinámico, factor de compresibilidad Z y perfiles energéticos se renderizarán aquí de forma interactiva.</p>
+                    </div>
+                </div>
+
+                <div id="plotly-render-target" class="w-full h-full hidden"></div>
+
+            </div>
+        </section>
+    </main>
+
+    <script>
+        const API_BASE = window.location.protocol === 'file:' ? 'http://127.0.0.1:8000' : '';
+        let currentSettings = null;
+        let draggedProviderId = null;
+        let isSimulating = false;
+        const editingKeyProviders = new Set();
+
+        const PROVIDER_BADGE_COLORS = {
+            groq: 'bg-orange-500/15 text-orange-300 border-orange-500/30',
+            gemini: 'bg-blue-500/15 text-blue-300 border-blue-500/30',
+            openai: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
+            anthropic: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
+        };
+
+        function escapeHtml(text) {
+            return String(text)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        function formatSafeMarkdown(text) {
+            return escapeHtml(text)
+                .replace(/\*\*(.*?)\*\*/g, '<b class="text-emerald-400 font-semibold">$1</b>')
+                .replace(/`([^`]+)`/g, '<code class="bg-zinc-800 text-teal-300 px-1 py-0.5 rounded font-mono text-[11px]">$1</code>')
+                .replace(/\n/g, '<br>');
+        }
+
+        function appendTerminalLog(message, cssClass = 'text-zinc-400') {
+            const container = document.getElementById('terminal-logs');
+            const line = document.createElement('div');
+            line.className = cssClass;
+            line.textContent = message;
+            container.appendChild(line);
+            container.scrollTop = container.scrollHeight;
+        }
+
+        function showSettingsFeedback(message, type = 'info') {
+            const box = document.getElementById('settings-feedback');
+            box.className = 'mx-4 mt-3 px-3 py-2 rounded-lg text-[11px] font-medium border flex-none';
+            if (type === 'success') {
+                box.classList.add('bg-emerald-500/10', 'border-emerald-500/30', 'text-emerald-300');
+            } else if (type === 'error') {
+                box.classList.add('bg-red-500/10', 'border-red-500/30', 'text-red-300');
+            } else {
+                box.classList.add('bg-zinc-800/80', 'border-zinc-700', 'text-zinc-300');
+            }
+            box.textContent = message;
+            box.classList.remove('hidden');
+        }
+
+        function clearSettingsFeedback() {
+            document.getElementById('settings-feedback').classList.add('hidden');
+        }
+
+        function toggleDropdown(forceState) {
+            const panel = document.getElementById('api-keys-dropdown');
+            const chevron = document.getElementById('api-chevron-icon');
+            const shouldOpen = typeof forceState === 'boolean' ? forceState : panel.classList.contains('hidden');
+            panel.classList.toggle('hidden', !shouldOpen);
+            chevron.classList.toggle('rotate-180', shouldOpen);
+        }
+
+        function updatePromptAvailability() {
+            const inputEl = document.getElementById('user-prompt-input');
+            const btnEl = document.getElementById('send-prompt-btn');
+            const hasKey = Boolean(currentSettings && currentSettings.has_any_key);
+
+            if (isSimulating) {
+                inputEl.disabled = true;
+                btnEl.disabled = true;
+                btnEl.textContent = 'Ejecutando...';
+                return;
+            }
+
+            if (!hasKey) {
+                inputEl.disabled = true;
+                btnEl.disabled = true;
+                inputEl.placeholder = 'Configura al menos 1 API key arriba en "API Keys" para comenzar...';
+                btnEl.textContent = 'Sin Key';
+            } else {
+                inputEl.disabled = false;
+                btnEl.disabled = false;
+                inputEl.placeholder = 'Ej: Expansión adiabática de 75% agua y 25% CO2 de 5 MPa a 1.5 MPa a 600 K...';
+                btnEl.textContent = 'Enviar';
+            }
+        }
+
+        function renderSettingsUI(settings) {
+            currentSettings = settings;
+            const dot = document.getElementById('api-status-dot');
+            const label = document.getElementById('api-status-label');
+            const countBadge = document.getElementById('active-count-badge');
+            const noKeyWarning = document.getElementById('no-key-warning');
+            const activeList = document.getElementById('active-providers-list');
+            const activeEmpty = document.getElementById('active-empty-state');
+            const lockedSection = document.getElementById('locked-providers-section');
+            const lockedList = document.getElementById('locked-providers-list');
+            const pathHint = document.getElementById('config-path-hint');
+
+            const activeProviders = settings.providers.filter(p => p.has_key);
+            const lockedProviders = settings.providers.filter(p => !p.has_key);
+
+            countBadge.textContent = `${settings.active_count}/${settings.total_providers}`;
+            if (settings.config_path) {
+                pathHint.textContent = settings.config_path;
+                pathHint.title = `Archivo local: ${settings.config_path}`;
+            }
+
+            if (activeProviders.length > 0) {
+                const primary = activeProviders[0];
+                dot.className = 'h-2 w-2 rounded-full bg-emerald-500 animate-pulse shadow-lg shadow-emerald-500/50';
+                label.textContent = `API Keys (${activeProviders.length}/4) · #1 ${primary.name}`;
+                noKeyWarning.classList.add('hidden');
+            } else {
+                dot.className = 'h-2 w-2 rounded-full bg-amber-400 animate-pulse';
+                label.textContent = 'Configurar API Keys (0/4)';
+                noKeyWarning.classList.remove('hidden');
+            }
+
+            // Render active draggable providers
+            activeList.innerHTML = '';
+            activeEmpty.classList.toggle('hidden', activeProviders.length > 0);
+
+            activeProviders.forEach((p, idx) => {
+                const isPrimary = idx === 0;
+                const badgeStyle = PROVIDER_BADGE_COLORS[p.id] || 'bg-zinc-800 text-zinc-200 border-zinc-700';
+                const isEditingKey = editingKeyProviders.has(p.id);
+
+                const modelOptions = p.available_models.map((m, mIdx) => {
+                    const selected = m === p.selected_model ? 'selected' : '';
+                    const suffix = mIdx === 0 ? ' (básico · automático)' : '';
+                    return `<option value="${escapeHtml(m)}" ${selected}>${escapeHtml(m)}${suffix}</option>`;
+                }).join('');
+
+                const card = document.createElement('div');
+                card.className = 'rounded-xl border border-zinc-800 bg-zinc-900/80 p-3 transition-all select-none';
+                card.draggable = !isEditingKey;
+                card.dataset.providerId = p.id;
+
+                card.innerHTML = `
+                    <div class="flex items-center justify-between gap-2">
+                        <div class="flex items-center gap-2 min-w-0">
+                            <span class="cursor-grab active:cursor-grabbing text-zinc-500 hover:text-zinc-300 px-0.5" title="Arrastra para cambiar prioridad">
+                                <svg class="w-4 h-4" viewBox="0 0 24 24" fill="currentColor">
+                                    <circle cx="9" cy="6" r="1.5"/><circle cx="15" cy="6" r="1.5"/>
+                                    <circle cx="9" cy="12" r="1.5"/><circle cx="15" cy="12" r="1.5"/>
+                                    <circle cx="9" cy="18" r="1.5"/><circle cx="15" cy="18" r="1.5"/>
+                                </svg>
+                            </span>
+                            <span class="text-[10px] font-mono font-bold px-2 py-0.5 rounded-md ${isPrimary ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40' : 'bg-zinc-800 text-zinc-400 border border-zinc-700'}">
+                                #${idx + 1} ${isPrimary ? 'Principal' : 'Respaldo'}
+                            </span>
+                            <span class="text-[11px] font-semibold px-2 py-0.5 rounded border ${badgeStyle} truncate">${escapeHtml(p.name)}</span>
+                        </div>
+
+                        <div class="flex items-center gap-1 flex-none">
+                            ${activeProviders.length > 1 ? `
+                                <button type="button" data-action="move-up" data-provider="${p.id}" ${idx === 0 ? 'disabled' : ''}
+                                        class="p-1 text-zinc-400 hover:text-zinc-100 disabled:opacity-25 rounded hover:bg-zinc-800" title="Subir prioridad">↑</button>
+                                <button type="button" data-action="move-down" data-provider="${p.id}" ${idx === activeProviders.length - 1 ? 'disabled' : ''}
+                                        class="p-1 text-zinc-400 hover:text-zinc-100 disabled:opacity-25 rounded hover:bg-zinc-800" title="Bajar prioridad">↓</button>
+                            ` : ''}
+                            <button type="button" data-action="toggle-edit" data-provider="${p.id}"
+                                    class="text-[10px] font-mono px-2 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300 transition-colors" title="Cambiar API Key">
+                                ${isEditingKey ? 'Cancelar' : 'Llave'}
+                            </button>
+                            <button type="button" data-action="delete-key" data-provider="${p.id}"
+                                    class="text-[10px] font-mono px-2 py-1 rounded bg-red-950/60 hover:bg-red-900/80 text-red-300 border border-red-900/60 transition-colors" title="Eliminar llave">
+                                Quitar
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="mt-2 flex items-center justify-between text-[10px] font-mono text-zinc-500">
+                        <span>Llave activa: <span class="text-zinc-300">${escapeHtml(p.masked_key)}</span></span>
+                        <span>${p.available_models.length} modelos</span>
+                    </div>
+
+                    ${isEditingKey ? `
+                        <div class="mt-2.5 flex items-center gap-2">
+                            <input type="password" id="edit-key-input-${p.id}" placeholder="Nueva llave (${escapeHtml(p.placeholder)})"
+                                   class="flex-1 bg-zinc-950 border border-zinc-700 focus:border-emerald-500/60 rounded-lg px-2.5 py-1.5 text-xs text-zinc-100 focus:outline-none font-mono">
+                            <button type="button" data-action="save-key" data-provider="${p.id}" data-input-id="edit-key-input-${p.id}"
+                                    class="bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-bold text-[11px] px-3 py-1.5 rounded-lg transition-colors flex-none">
+                                Verificar
+                            </button>
+                        </div>
+                    ` : ''}
+
+                    <div class="mt-2.5 flex items-center gap-2">
+                        <label class="text-[10px] font-mono text-zinc-400 flex-none">Modelo:</label>
+                        <select data-action="change-model" data-provider="${p.id}"
+                                class="flex-1 bg-zinc-950 border border-zinc-700/80 focus:border-emerald-500/50 rounded-lg px-2.5 py-1.5 text-[11px] font-mono text-zinc-200 focus:outline-none">
+                            ${modelOptions}
+                        </select>
+                        <button type="button" data-action="refresh-models" data-provider="${p.id}"
+                                class="p-1.5 rounded-lg bg-zinc-800/90 hover:bg-zinc-700 text-zinc-300 transition-colors flex-none" title="Actualizar modelos disponibles desde la API">
+                            <svg class="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                            </svg>
+                        </button>
+                    </div>
+                `;
+
+                attachDragEvents(card);
+                activeList.appendChild(card);
+            });
+
+            // Render locked unconfigured providers
+            lockedList.innerHTML = '';
+            lockedSection.classList.toggle('hidden', lockedProviders.length === 0);
+
+            lockedProviders.forEach(p => {
+                const card = document.createElement('div');
+                card.className = 'rounded-xl border border-zinc-800/60 bg-zinc-900/30 p-3 opacity-85';
+                card.draggable = false;
+
+                card.innerHTML = `
+                    <div class="flex items-center justify-between gap-2 mb-2">
+                        <div class="flex items-center gap-2">
+                            <svg class="w-3.5 h-3.5 text-zinc-600" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+                            </svg>
+                            <span class="text-xs font-semibold text-zinc-400">${escapeHtml(p.name)}</span>
+                        </div>
+                        <a href="${escapeHtml(p.docs_url)}" target="_blank" rel="noopener noreferrer"
+                           class="text-[10px] font-mono text-zinc-500 hover:text-emerald-400 transition-colors">
+                            Obtener llave ↗
+                        </a>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <input type="password" id="locked-key-input-${p.id}" placeholder="Pega tu API key (${escapeHtml(p.placeholder)})"
+                               class="flex-1 bg-zinc-950 border border-zinc-800 focus:border-emerald-500/50 rounded-lg px-2.5 py-1.5 text-xs text-zinc-100 focus:outline-none font-mono placeholder-zinc-600">
+                        <button type="button" data-action="save-key" data-provider="${p.id}" data-input-id="locked-key-input-${p.id}"
+                                class="bg-zinc-800 hover:bg-emerald-500 hover:text-zinc-950 text-zinc-200 font-semibold text-[11px] px-3 py-1.5 rounded-lg border border-zinc-700 hover:border-emerald-500 transition-all flex-none">
+                            Verificar y guardar
+                        </button>
+                    </div>
+                `;
+                lockedList.appendChild(card);
+            });
+
+            updatePromptAvailability();
+        }
+
+        function attachDragEvents(card) {
+            card.addEventListener('dragstart', (e) => {
+                // Prevent drag when interacting with inputs or selects inside the card
+                if (['INPUT', 'SELECT', 'BUTTON', 'OPTION'].includes(e.target.tagName)) {
+                    e.preventDefault();
+                    return;
+                }
+                draggedProviderId = card.dataset.providerId;
+                card.classList.add('provider-card-dragging');
+                e.dataTransfer.effectAllowed = 'move';
+                e.dataTransfer.setData('text/plain', draggedProviderId);
+            });
+
+            card.addEventListener('dragend', () => {
+                card.classList.remove('provider-card-dragging');
+                document.querySelectorAll('.provider-card-dragover').forEach(el => el.classList.remove('provider-card-dragover'));
+                draggedProviderId = null;
+            });
+
+            card.addEventListener('dragover', (e) => {
+                e.preventDefault();
+                if (!draggedProviderId || card.dataset.providerId === draggedProviderId) return;
+                e.dataTransfer.dropEffect = 'move';
+                card.classList.add('provider-card-dragover');
+            });
+
+            card.addEventListener('dragleave', () => {
+                card.classList.remove('provider-card-dragover');
+            });
+
+            card.addEventListener('drop', async (e) => {
+                e.preventDefault();
+                card.classList.remove('provider-card-dragover');
+                const targetId = card.dataset.providerId;
+                if (!draggedProviderId || draggedProviderId === targetId || !currentSettings) return;
+
+                const activeIds = currentSettings.providers.filter(p => p.has_key).map(p => p.id);
+                const fromIdx = activeIds.indexOf(draggedProviderId);
+                const toIdx = activeIds.indexOf(targetId);
+                if (fromIdx === -1 || toIdx === -1) return;
+
+                activeIds.splice(fromIdx, 1);
+                activeIds.splice(toIdx, 0, draggedProviderId);
+                await persistPriorityOrder(activeIds);
+            });
+        }
+
+        async function persistPriorityOrder(activeOrderedIds) {
+            try {
+                const resp = await fetch(`${API_BASE}/api/v1/settings/order`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ order: activeOrderedIds })
+                });
+                const data = await resp.json();
+                if (!resp.ok) throw new Error(data.detail || 'No se pudo guardar el orden.');
+                renderSettingsUI(data.settings);
+                const top = data.settings.providers.find(p => p.has_key);
+                showSettingsFeedback(`Prioridad actualizada. Motor principal: #1 ${top.name} (${top.selected_model}).`, 'success');
+                appendTerminalLog(`> [CONFIG] Orden de prioridad actualizado -> #1 ${top.name} (${top.selected_model})`, 'text-emerald-400/90');
+            } catch (err) {
+                showSettingsFeedback(err.message, 'error');
+            }
+        }
+
+        async function saveProviderKey(providerId, inputId, buttonEl) {
+            const inputEl = document.getElementById(inputId);
+            const rawKey = (inputEl ? inputEl.value : '').trim();
+            if (!rawKey) {
+                showSettingsFeedback('Por favor ingresa una llave API antes de verificar.', 'error');
+                return;
+            }
+
+            const originalText = buttonEl.textContent;
+            buttonEl.disabled = true;
+            buttonEl.textContent = 'Verificando...';
+            clearSettingsFeedback();
+
+            try {
+                const resp = await fetch(`${API_BASE}/api/v1/settings/provider/${providerId}/key`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ api_key: rawKey })
+                });
+                const data = await resp.json();
+                if (!resp.ok) throw new Error(data.detail || 'Error verificando la llave API.');
+
+                editingKeyProviders.delete(providerId);
+                renderSettingsUI(data.settings);
+                const saved = data.settings.providers.find(p => p.id === providerId);
+                showSettingsFeedback(
+                    `✓ ${saved.name} verificado (${saved.available_models.length} modelos). Modelo automático: ${saved.selected_model}`,
+                    'success'
+                );
+                appendTerminalLog(
+                    `> [CONFIG] ${saved.name} conectado y guardado localmente (modelo: ${saved.selected_model}).`,
+                    'text-emerald-400'
+                );
+            } catch (err) {
+                showSettingsFeedback(err.message, 'error');
+                appendTerminalLog(`> [CONFIG ERROR] ${err.message}`, 'text-red-400');
+            } finally {
+                buttonEl.disabled = false;
+                buttonEl.textContent = originalText;
+            }
+        }
+
+        async function deleteProviderKey(providerId) {
+            clearSettingsFeedback();
+            try {
+                const resp = await fetch(`${API_BASE}/api/v1/settings/provider/${providerId}/key`, {
+                    method: 'DELETE'
+                });
+                const data = await resp.json();
+                if (!resp.ok) throw new Error(data.detail || 'No se pudo eliminar la llave.');
+
+                editingKeyProviders.delete(providerId);
+                renderSettingsUI(data.settings);
+                showSettingsFeedback('Llave eliminada localmente y proveedor bloqueado.', 'info');
+                appendTerminalLog(`> [CONFIG] Llave eliminada para ${providerId}.`, 'text-zinc-400');
+            } catch (err) {
+                showSettingsFeedback(err.message, 'error');
+            }
+        }
+
+        async function changeProviderModel(providerId, model) {
+            clearSettingsFeedback();
+            try {
+                const resp = await fetch(`${API_BASE}/api/v1/settings/provider/${providerId}/model`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ model })
+                });
+                const data = await resp.json();
+                if (!resp.ok) throw new Error(data.detail || 'No se pudo cambiar el modelo.');
+
+                renderSettingsUI(data.settings);
+                const updated = data.settings.providers.find(p => p.id === providerId);
+                showSettingsFeedback(`Modelo de ${updated.name} cambiado a ${model}.`, 'success');
+                appendTerminalLog(`> [CONFIG] ${updated.name} -> modelo seleccionado: ${model}`, 'text-emerald-400/90');
+            } catch (err) {
+                showSettingsFeedback(err.message, 'error');
+            }
+        }
+
+        async function refreshProviderModels(providerId, buttonEl) {
+            buttonEl.disabled = true;
+            buttonEl.classList.add('animate-spin');
+            clearSettingsFeedback();
+            try {
+                const resp = await fetch(`${API_BASE}/api/v1/settings/provider/${providerId}/refresh-models`, {
+                    method: 'POST'
+                });
+                const data = await resp.json();
+                if (!resp.ok) throw new Error(data.detail || 'No se pudieron actualizar los modelos.');
+
+                renderSettingsUI(data.settings);
+                const updated = data.settings.providers.find(p => p.id === providerId);
+                showSettingsFeedback(`Modelos de ${updated.name} actualizados (${updated.available_models.length} disponibles).`, 'success');
+            } catch (err) {
+                showSettingsFeedback(err.message, 'error');
+            } finally {
+                buttonEl.disabled = false;
+                buttonEl.classList.remove('animate-spin');
+            }
+        }
+
+        async function loadInitialSettings() {
+            try {
+                const resp = await fetch(`${API_BASE}/api/v1/settings`);
+                if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+                const settings = await resp.json();
+                renderSettingsUI(settings);
+
+                if (settings.has_any_key) {
+                    const primary = settings.providers.find(p => p.has_key);
+                    appendTerminalLog(
+                        `> ${settings.active_count} API key(s) cargadas localmente. Principal: #1 ${primary.name} (${primary.selected_model}).`,
+                        'text-emerald-500/90'
+                    );
+                } else {
+                    appendTerminalLog(
+                        '> No hay API keys guardadas localmente. Configura al menos una para comenzar.',
+                        'text-amber-400'
+                    );
+                    toggleDropdown(true);
+                }
+            } catch (err) {
+                appendTerminalLog(`> [ERROR] No se pudo cargar la configuración inicial: ${err.message}`, 'text-red-400');
+            }
+        }
+
+        // Event delegation inside the API Keys dropdown
+        document.getElementById('api-keys-dropdown').addEventListener('click', (e) => {
+            const btn = e.target.closest('[data-action]');
+            if (!btn) return;
+            const action = btn.dataset.action;
+            const providerId = btn.dataset.provider;
+
+            if (action === 'save-key') {
+                saveProviderKey(providerId, btn.dataset.inputId, btn);
+            } else if (action === 'delete-key') {
+                deleteProviderKey(providerId);
+            } else if (action === 'refresh-models') {
+                refreshProviderModels(providerId, btn);
+            } else if (action === 'toggle-edit') {
+                if (editingKeyProviders.has(providerId)) {
+                    editingKeyProviders.delete(providerId);
+                } else {
+                    editingKeyProviders.add(providerId);
+                }
+                if (currentSettings) renderSettingsUI(currentSettings);
+            } else if (action === 'move-up' || action === 'move-down') {
+                if (!currentSettings) return;
+                const activeIds = currentSettings.providers.filter(p => p.has_key).map(p => p.id);
+                const idx = activeIds.indexOf(providerId);
+                const swapIdx = action === 'move-up' ? idx - 1 : idx + 1;
+                if (idx < 0 || swapIdx < 0 || swapIdx >= activeIds.length) return;
+                [activeIds[idx], activeIds[swapIdx]] = [activeIds[swapIdx], activeIds[idx]];
+                persistPriorityOrder(activeIds);
+            }
+        });
+
+        document.getElementById('api-keys-dropdown').addEventListener('change', (e) => {
+            const select = e.target.closest('select[data-action="change-model"]');
+            if (!select) return;
+            changeProviderModel(select.dataset.provider, select.value);
+        });
+
+        // Allow pressing Enter inside any API key input to verify & save
+        document.getElementById('api-keys-dropdown').addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' && e.target.tagName === 'INPUT') {
+                e.preventDefault();
+                const saveBtn = e.target.parentElement.querySelector('[data-action="save-key"]');
+                if (saveBtn) saveBtn.click();
+            }
+        });
+
+        document.getElementById('api-keys-toggle-btn').addEventListener('click', () => toggleDropdown());
+        document.getElementById('close-dropdown-btn').addEventListener('click', () => toggleDropdown(false));
+
+        // Close dropdown on click outside
+        document.addEventListener('click', (e) => {
+            const wrapper = document.getElementById('api-keys-menu-wrapper');
+            if (!wrapper.contains(e.target)) {
+                toggleDropdown(false);
+            }
+        });
+
+        window.addEventListener('resize', () => {
+            const target = document.getElementById('plotly-render-target');
+            if (target && !target.classList.contains('hidden') && typeof Plotly !== 'undefined') {
+                Plotly.Plots.resize(target);
+            }
+        });
+
+        // Simulation prompt submission
+        document.getElementById('agent-prompt-form').addEventListener('submit', function (event) {
+            event.preventDefault();
+
+            if (!currentSettings || !currentSettings.has_any_key) {
+                toggleDropdown(true);
+                showSettingsFeedback('Agrega al menos una API key para poder ejecutar simulaciones.', 'error');
+                return;
+            }
+
+            const inputElement = document.getElementById('user-prompt-input');
+            const promptText = inputElement.value.trim();
+            if (!promptText || isSimulating) return;
+
+            const chatContainer = document.getElementById('chat-container');
+            const canvasPlaceholder = document.getElementById('canvas-placeholder');
+            const plotlyRenderTarget = document.getElementById('plotly-render-target');
+
+            chatContainer.insertAdjacentHTML('beforeend', `
+                <div class="flex items-start justify-end space-x-3">
+                    <div class="bg-zinc-800 text-zinc-100 p-3.5 rounded-l-xl rounded-br-xl max-w-[85%] text-xs border border-zinc-700/60 text-left leading-relaxed shadow-md">
+                        ${escapeHtml(promptText)}
+                    </div>
+                    <div class="h-7 w-7 rounded-md bg-zinc-700 border border-zinc-600 flex items-center justify-center shadow flex-none">
+                        <span class="text-[10px] font-bold text-zinc-300 font-mono">USR</span>
+                    </div>
+                </div>
+            `);
+
+            const loadingId = `loading-${Date.now()}`;
+            const primary = currentSettings.providers.find(p => p.has_key);
+            chatContainer.insertAdjacentHTML('beforeend', `
+                <div id="${loadingId}" class="flex items-start space-x-3 mt-4">
+                    <div class="h-7 w-7 rounded-md bg-zinc-800 border border-zinc-700 flex items-center justify-center shadow flex-none">
+                        <span class="text-[10px] font-bold text-emerald-400 font-mono">AI</span>
+                    </div>
+                    <div class="bg-zinc-900/90 text-zinc-400 p-3.5 rounded-r-xl rounded-bl-xl text-xs shadow-md border border-zinc-800 leading-relaxed flex items-center space-x-2">
+                        <span class="h-2 w-2 rounded-full bg-emerald-400 animate-ping"></span>
+                        <span>Simulando con ${escapeHtml(primary ? primary.name : 'LLM')}...</span>
+                    </div>
+                </div>
+            `);
+
+            inputElement.value = '';
+            isSimulating = true;
+            updatePromptAvailability();
+            chatContainer.scrollTop = chatContainer.scrollHeight;
+
+            const timestamp = new Date().toLocaleTimeString();
+            appendTerminalLog(`[${timestamp}] >> Prompt enviado a PR-SmartSolver.`, 'text-zinc-500');
+
+            fetch(`${API_BASE}/api/v1/solve`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ prompt: promptText })
+            })
+            .then(response => {
+                if (!response.ok) throw new Error(`HTTP ${response.status}`);
+                return response.json();
+            })
+            .then(data => {
+                const loadingEl = document.getElementById(loadingId);
+                if (loadingEl) loadingEl.remove();
+
+                if (data.terminal_logs && Array.isArray(data.terminal_logs)) {
+                    data.terminal_logs.forEach(logLine => {
+                        let cls = 'text-zinc-400';
+                        if (logLine.includes('FAILOVER')) cls = 'text-amber-400 font-medium';
+                        else if (logLine.includes('ERROR')) cls = 'text-red-400';
+                        else if (logLine.includes('[ENGINE]')) cls = 'text-teal-400/90';
+                        appendTerminalLog(`> ${logLine}`, cls);
+                    });
+                }
+
+                if (data.status === 'success') {
+                    const formattedAgentResponse = formatSafeMarkdown(data.agent_text_response || '');
+                    const badgeColor = data.failover_occurred
+                        ? 'text-amber-300 bg-amber-500/10 border-amber-500/30'
+                        : 'text-zinc-400 bg-zinc-950/80 border-zinc-800';
+                    const badgeLabel = data.failover_occurred
+                        ? `Respaldo automático (#${data.priority_rank}) · ${data.used_provider_name} · ${data.used_model}`
+                        : `#${data.priority_rank || 1} ${data.used_provider_name || ''} · ${data.used_model || ''}`;
+
+                    chatContainer.insertAdjacentHTML('beforeend', `
+                        <div class="flex items-start space-x-3 mt-4">
+                            <div class="h-7 w-7 rounded-md bg-zinc-800 border border-zinc-700 flex items-center justify-center shadow flex-none">
+                                <span class="text-[10px] font-bold text-emerald-400 font-mono">AI</span>
+                            </div>
+                            <div class="bg-zinc-900/90 text-zinc-200 p-3.5 rounded-r-xl rounded-bl-xl max-w-[85%] text-xs shadow-md border border-zinc-800 leading-relaxed font-normal">
+                                <div class="mb-2 inline-flex items-center px-2 py-0.5 rounded border text-[10px] font-mono ${badgeColor}">
+                                    ${escapeHtml(badgeLabel)}
+                                </div>
+                                <div>${formattedAgentResponse}</div>
+                            </div>
+                        </div>
+                    `);
+
+                    appendTerminalLog('> [SUCCESS] Simulación completada.', 'text-emerald-400 font-medium');
+
+                    if (data.plotly_data && data.plotly_data.data) {
+                        if (canvasPlaceholder) canvasPlaceholder.style.display = 'none';
+                        plotlyRenderTarget.classList.remove('hidden');
+
+                        Plotly.newPlot(plotlyRenderTarget, data.plotly_data.data, data.plotly_data.layout, {
+                            responsive: true,
+                            displaylogo: false
+                        });
+                    }
+                } else {
+                    if (data.error_code === 'NO_API_KEY') {
+                        toggleDropdown(true);
+                    }
+                    const errMsg = data.agent_text_response || data.message || 'Error desconocido en el backend.';
+                    chatContainer.insertAdjacentHTML('beforeend', `
+                        <div class="flex items-start space-x-3 mt-4">
+                            <div class="h-7 w-7 rounded-md bg-red-950 border border-red-800 flex items-center justify-center shadow flex-none">
+                                <span class="text-[10px] font-bold text-red-400 font-mono">!</span>
+                            </div>
+                            <div class="bg-red-950/40 text-red-200 p-3.5 rounded-r-xl rounded-bl-xl max-w-[85%] text-xs shadow-md border border-red-900/70 leading-relaxed">
+                                ${formatSafeMarkdown(errMsg)}
+                            </div>
+                        </div>
+                    `);
+                    appendTerminalLog(`> [FAILURE] ${data.message || 'Error de ejecución'}`, 'text-red-400 font-medium');
+                }
+
+                chatContainer.scrollTop = chatContainer.scrollHeight;
+            })
+            .catch(error => {
+                const loadingEl = document.getElementById(loadingId);
+                if (loadingEl) loadingEl.remove();
+
+                chatContainer.insertAdjacentHTML('beforeend', `
+                    <div class="flex items-start space-x-3 mt-4">
+                        <div class="h-7 w-7 rounded-md bg-red-950 border border-red-800 flex items-center justify-center shadow flex-none">
+                            <span class="text-[10px] font-bold text-red-400 font-mono">!</span>
+                        </div>
+                        <div class="bg-red-950/40 text-red-200 p-3.5 rounded-r-xl rounded-bl-xl max-w-[85%] text-xs shadow-md border border-red-900/70 leading-relaxed">
+                            No se pudo conectar con el servidor local de PR-SmartSolver (${escapeHtml(error.message)}).
+                        </div>
+                    </div>
+                `);
+                appendTerminalLog('> [SERVER DISCONNECTED] Falló la conexión con el backend local.', 'text-red-500 font-bold');
+                chatContainer.scrollTop = chatContainer.scrollHeight;
+            })
+            .finally(() => {
+                isSimulating = false;
+                updatePromptAvailability();
+                if (!inputElement.disabled) inputElement.focus();
+            });
+        });
+
+        document.addEventListener('DOMContentLoaded', loadInitialSettings);
+    </script>
+</body>
+</html>

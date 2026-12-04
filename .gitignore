@@ -1,7 +1,26 @@
+# Python
 __pycache__/
-*.pyc
+*.py[cod]
+*$py.class
+*.egg-info/
+
+# Virtual environments
+PR_SS_env/
+.venv/
+venv/
+
+# PyInstaller / Build artifacts
+build/
+dist/
+*.spec
+
+# Environment & generated outputs
+.env
 *.mat
 *.html
 !index.html
-.env
 *.json
+
+# OS / Editor
+.DS_Store
+Thumbs.db

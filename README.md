@@ -21,11 +21,12 @@ This tool aims to bridge the gap between complex chemical engineering calculatio
 
 ```text
 PengRobinson_SmartSolver/
+├── .github/workflows/       # CI/CD desktop build pipelines (macOS & Windows)
 ├── backend/                 # Backend logic, calculations, and AI integration
 │   ├── agents/              # AI agents and LLM configuration
 │   │   ├── __init__.py
 │   │   ├── llm_setup.py
-│   │   ├── orchestrator.py  
+│   │   ├── orchestrator.py
 │   │   └── thermo_specialist.py
 │   ├── grapher/             # Plotting and visualization modules
 │   │   └── processes_plot.py
@@ -34,14 +35,14 @@ PengRobinson_SmartSolver/
 │   │   └── processes.py
 │   ├── utils/               # Helper functions and utilities
 │   │   ├── callbacks.py
-│   │   └── conversions.py
-│   └── main.py              # Main backend entry point
-├── environment/             # Conda environment configuration files
-├── frontend/                # User interface files
-│   └── index.html           # Main entry point for the web UI
+│   │   ├── conversions.py
+│   │   └── path.py
+│   └── main.py              # Main backend & desktop server entry point
+├── environment/             # Python dependency specification
+│   └── requirements.txt
+├── index.html               # Web UI served by FastAPI
 ├── .env                     # Environment variables (ignored by Git)
 ├── .gitignore               # Specifies files to exclude from version control
-├── requirements.txt         # Python project dependencies
 └── README.md                # Project documentation and usage instructions
 ```
 
@@ -109,10 +110,8 @@ python backend/main.py
 ```
 *Note: Keep the terminal open and wait for the validation messages confirming that the backend is running properly.*
 
-### 3. Launch the Frontend
-Once the backend is successfully running, you need to open the user interface. Navigate to the `frontend/` directory in your file explorer and open the `index.html` file in your preferred web browser.
-
-Path to the file:
-```bash
-PengRobinson_SmartSolver/frontend/index.html
+### 3. Open the Interface
+The backend automatically opens your default web browser at `http://127.0.0.1:8000` (serving `index.html`). If it does not open automatically, navigate manually to:
+```text
+http://127.0.0.1:8000
 ```
