@@ -4,6 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>PR-SmartSolver Desktop</title>
+    <link rel="icon" type="image/x-icon" href="/favicon.ico">
+    <link rel="icon" type="image/png" href="/icon.png">
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://cdn.plot.ly/plotly-2.24.1.min.js"></script>
 
@@ -432,7 +434,7 @@
                             </svg>
                             <span class="text-xs font-semibold text-zinc-400">${escapeHtml(p.name)}</span>
                         </div>
-                        <a href="${escapeHtml(p.docs_url)}" target="_blank" rel="noopener noreferrer"
+                        <a href="${escapeHtml(p.docs_url)}" data-external-url="${escapeHtml(p.docs_url)}" target="_blank" rel="noopener noreferrer"
                            class="text-[10px] font-mono text-zinc-500 hover:text-emerald-400 transition-colors">
                             Obtener llave ↗
                         </a>
@@ -646,6 +648,18 @@
 
         // Event delegation inside the API Keys dropdown
         document.getElementById('api-keys-dropdown').addEventListener('click', (e) => {
+            const extLink = e.target.closest('a[data-external-url]');
+            if (extLink) {
+                e.preventDefault();
+                const targetUrl = extLink.dataset.externalUrl;
+                fetch(`${API_BASE}/api/v1/open-external`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ url: targetUrl })
+                }).catch(() => window.open(targetUrl, '_blank', 'noopener,noreferrer'));
+                return;
+            }
+
             const btn = e.target.closest('[data-action]');
             if (!btn) return;
             const action = btn.dataset.action;

@@ -28,21 +28,20 @@ jobs:
         pip install -r environment/requirements.txt
         pip install pyinstaller
 
-    - name: Compilar con PyInstaller (sin credenciales empaquetadas)
+    - name: Compilar aplicación de escritorio con PyInstaller
       run: |
-        # En Windows el separador de --add-data es punto y coma (;)
-        pyinstaller --noconfirm --onefile --windowed \
-        --add-data "index.html;." \
-        --hidden-import "uvicorn" --hidden-import "fastapi" --hidden-import "pydantic" \
-        --hidden-import "httpx" --hidden-import "CoolProp" \
-        --hidden-import "langchain" --hidden-import "langchain_classic" --hidden-import "langchain_core" \
-        --hidden-import "langchain_groq" --hidden-import "langchain_google_genai" \
-        --hidden-import "langchain_openai" --hidden-import "openai" \
-        --hidden-import "langchain_anthropic" --hidden-import "anthropic" \
-        backend/main.py
+        pyinstaller --noconfirm packaging/pr-smartsolver.spec
 
-    - name: Subir el archivo terminado
+    - name: Crear instalador nativo de Windows (Inno Setup)
+      run: |
+        ISCC_PATH="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
+        if [[ ! -f "${ISCC_PATH}" ]]; then
+          choco install innosetup -y
+        fi
+        "${ISCC_PATH}" packaging/windows/installer.iss
+
+    - name: Subir instalador de Windows terminado
       uses: actions/upload-artifact@v4
       with:
-        name: PR-SmartSolver-Windows
-        path: dist/main.exe
+        name: PR-SmartSolver-Windows-Setup
+        path: dist/PR-SmartSolver-Setup-2.1.0.exe

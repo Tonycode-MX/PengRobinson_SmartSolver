@@ -1,6 +1,9 @@
 import os
+import socket
 import sys
 import threading
+import time
+import urllib.request
 import webbrowser
 from typing import List
 
@@ -15,6 +18,10 @@ try:
         sys.stdout.reconfigure(encoding="utf-8")
 except Exception:
     pass
+
+# Evita pantallas en blanco en WebKitGTK bajo Wayland/NVIDIA/VMs en Linux (Debian 13)
+if sys.platform.startswith("linux"):
+    os.environ.setdefault("WEBKIT_DISABLE_DMABUF_RENDERER", "1")
 
 # Asegurar que el directorio backend/ esté en sys.path (soporta ejecución desde raíz o backend/)
 BACKEND_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -36,6 +43,7 @@ from agents.orchestrator import (
 from grapher.processes_plot import reset_plot_context
 from utils.callbacks import WebTerminalLogger
 from utils.config_manager import (
+    PROVIDER_METADATA,
     ProviderVerificationError,
     delete_provider_key,
     get_active_provider_chain,
@@ -48,7 +56,10 @@ from utils.config_manager import (
 from utils.path import obtener_ruta
 
 
-app = FastAPI(title="PR-SmartSolver API")
+APP_VERSION = "2.1.0"
+APP_TITLE = "PR-SmartSolver"
+
+app = FastAPI(title=f"{APP_TITLE} API", version=APP_VERSION)
 
 app.add_middleware(
     CORSMiddleware,
@@ -60,7 +71,7 @@ app.add_middleware(
 
 
 # =====================================================================
-# INTERFAZ GRÁFICA
+# INTERFAZ GRÁFICA, ÍCONOS Y SALUD DEL SERVIDOR
 # =====================================================================
 @app.get("/")
 async def servir_interfaz():
@@ -69,6 +80,44 @@ async def servir_interfaz():
     if os.path.exists(ruta_html):
         return FileResponse(ruta_html)
     return {"error": f"No se encontró el archivo HTML en: {ruta_html}"}
+
+
+@app.get("/favicon.ico")
+async def servir_favicon():
+    ruta_ico = obtener_ruta(os.path.join("assets", "icon.ico"))
+    if os.path.exists(ruta_ico):
+        return FileResponse(ruta_ico, media_type="image/x-icon")
+    raise HTTPException(status_code=404, detail="Favicon not found")
+
+
+@app.get("/icon.png")
+async def servir_icono_png():
+    ruta_png = obtener_ruta(os.path.join("assets", "icon.png"))
+    if os.path.exists(ruta_png):
+        return FileResponse(ruta_png, media_type="image/png")
+    raise HTTPException(status_code=404, detail="Icon not found")
+
+
+@app.get("/api/v1/health")
+def health_endpoint():
+    """Endpoint ligero para verificar que el servidor está listo antes de abrir la ventana."""
+    return {"status": "ok", "version": APP_VERSION}
+
+
+class ExternalUrlPayload(BaseModel):
+    url: str
+
+
+_ALLOWED_EXTERNAL_URLS = {meta["docs_url"] for meta in PROVIDER_METADATA.values()}
+
+
+@app.post("/api/v1/open-external")
+def open_external_url_endpoint(payload: ExternalUrlPayload):
+    """Abre enlaces oficiales de obtención de llaves API en el navegador del sistema."""
+    if payload.url not in _ALLOWED_EXTERNAL_URLS:
+        raise HTTPException(status_code=400, detail="URL externa no permitida.")
+    webbrowser.open(payload.url)
+    return {"status": "ok"}
 
 
 # =====================================================================
@@ -248,16 +297,96 @@ def solve_thermo_endpoint(request: QueryRequest):
     }
 
 
-def abrir_navegador():
-    webbrowser.open("http://127.0.0.1:8000")
+# =====================================================================
+# ARRANQUE DE APLICACIÓN DE ESCRITORIO (PYWEBVIEW + FALLBACK NAVEGADOR)
+# =====================================================================
+def _find_free_port(preferred_port: int = 8000) -> int:
+    """Usa el puerto preferido si está libre; si no, asigna un puerto local disponible."""
+    for candidate in (preferred_port, 0):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            try:
+                sock.bind(("127.0.0.1", candidate))
+                return int(sock.getsockname()[1])
+            except OSError:
+                continue
+    raise RuntimeError("No se encontró un puerto local disponible en 127.0.0.1.")
+
+
+def _wait_for_server(port: int, timeout_s: float = 12.0) -> bool:
+    """Espera activamente hasta que /api/v1/health responda 200 OK."""
+    deadline = time.monotonic() + timeout_s
+    health_url = f"http://127.0.0.1:{port}/api/v1/health"
+    while time.monotonic() < deadline:
+        try:
+            with urllib.request.urlopen(health_url, timeout=0.5) as resp:
+                if resp.status == 200:
+                    return True
+        except Exception:
+            time.sleep(0.1)
+    return False
+
+
+def launch_desktop_app() -> None:
+    import uvicorn
+
+    preferred_port = int(os.getenv("PR_SMARTSOLVER_PORT", "8000"))
+    port = _find_free_port(preferred_port)
+    url = f"http://127.0.0.1:{port}"
+    force_browser = os.getenv("PR_SMARTSOLVER_MODE", "").strip().lower() == "browser"
+    is_frozen = bool(getattr(sys, "frozen", False))
+
+    config = uvicorn.Config(
+        app,
+        host="127.0.0.1",
+        port=port,
+        log_config=None if is_frozen else uvicorn.config.LOGGING_CONFIG,
+        log_level="warning" if is_frozen else "info",
+    )
+    server = uvicorn.Server(config)
+
+    server_thread = threading.Thread(target=server.run, name="uvicorn-server", daemon=True)
+    server_thread.start()
+
+    _wait_for_server(port)
+    print(f"🤖 {APP_TITLE} v{APP_VERSION} corriendo en {url}")
+
+    if not force_browser:
+        try:
+            import webview
+
+            icon_path = obtener_ruta(os.path.join("assets", "icon.png"))
+            webview.create_window(
+                title=f"{APP_TITLE} — Peng-Robinson EOS Simulator",
+                url=url,
+                width=1360,
+                height=860,
+                min_size=(960, 640),
+                background_color="#09090b",
+            )
+            start_kwargs = {}
+            if sys.platform.startswith("linux") and os.path.exists(icon_path):
+                start_kwargs["icon"] = icon_path
+
+            # Bloquea hasta que el usuario cierre la ventana nativa
+            webview.start(**start_kwargs)
+
+            # Apagado limpio del servidor al cerrar la ventana
+            server.should_exit = True
+            server_thread.join(timeout=2.5)
+            return
+        except Exception as exc:
+            print(f"⚠️ Ventana nativa no disponible ({exc}). Abriendo en el navegador del sistema...")
+
+    # Fallback automático al navegador del sistema
+    if os.getenv("PR_SMARTSOLVER_NO_BROWSER") != "1":
+        webbrowser.open(url)
+    try:
+        while server_thread.is_alive():
+            server_thread.join(timeout=0.5)
+    except KeyboardInterrupt:
+        server.should_exit = True
+        server_thread.join(timeout=2.0)
 
 
 if __name__ == "__main__":
-    import uvicorn
-
-    port = int(os.getenv("PR_SMARTSOLVER_PORT", "8000"))
-    if os.getenv("PR_SMARTSOLVER_NO_BROWSER") != "1":
-        threading.Timer(1.5, lambda: webbrowser.open(f"http://127.0.0.1:{port}")).start()
-
-    print(f"🤖 Iniciando Servidor PR-SmartSolver en http://127.0.0.1:{port} ...")
-    uvicorn.run(app, host="127.0.0.1", port=port)
+    launch_desktop_app()

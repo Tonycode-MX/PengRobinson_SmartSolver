@@ -21,30 +21,47 @@ This tool aims to bridge the gap between complex chemical engineering calculatio
 
 ```text
 PengRobinson_SmartSolver/
-├── .github/workflows/       # CI/CD desktop build pipelines (macOS & Windows)
+├── .github/workflows/       # CI/CD desktop installers (Debian 13 .deb, Windows Setup, macOS .dmg)
+├── assets/                  # Application icons (.png, .ico, .icns)
 ├── backend/                 # Backend logic, calculations, and AI integration
-│   ├── agents/              # AI agents and LLM configuration
+│   ├── agents/              # Dynamic multi-provider AI agents (Groq, Gemini, OpenAI, Claude)
 │   │   ├── __init__.py
 │   │   ├── llm_setup.py
 │   │   ├── orchestrator.py
 │   │   └── thermo_specialist.py
-│   ├── grapher/             # Plotting and visualization modules
+│   ├── grapher/             # Interactive Plotly visualization module
 │   │   └── processes_plot.py
-│   ├── thermo_core/         # Core thermodynamic equations and processes
+│   ├── thermo_core/         # Core Peng-Robinson EOS equations and processes
 │   │   ├── eos.py
 │   │   └── processes.py
-│   ├── utils/               # Helper functions and utilities
+│   ├── utils/               # Helper functions, BYOK config manager, callbacks & paths
 │   │   ├── callbacks.py
+│   │   ├── config_manager.py
 │   │   ├── conversions.py
 │   │   └── path.py
-│   └── main.py              # Main backend & desktop server entry point
+│   └── main.py              # Desktop application & FastAPI entry point (pywebview + fallback)
 ├── environment/             # Python dependency specification
 │   └── requirements.txt
-├── index.html               # Web UI served by FastAPI
-├── .env                     # Environment variables (ignored by Git)
+├── packaging/               # PyInstaller spec & native installer scripts (.deb, Inno Setup)
+│   ├── pr-smartsolver.spec
+│   ├── debian/build_deb.sh
+│   └── windows/installer.iss
+├── index.html               # Web UI served inside the native desktop window
 ├── .gitignore               # Specifies files to exclude from version control
 └── README.md                # Project documentation and usage instructions
 ```
+
+## Desktop Installers (Ready to Use)
+
+GitHub Actions automatically builds native desktop installers for every push to `app_desktop` (with **zero bundled API keys** — each user adds their own key locally via the in-app **API Keys & Modelos** dropdown):
+
+* **Debian 13 (Trixie):** Download `pr-smartsolver_2.1.0_amd64.deb` and install with:
+  ```bash
+  sudo apt install ./pr-smartsolver_2.1.0_amd64.deb
+  ```
+  Then open **PR-SmartSolver** directly from your Applications menu (or run `pr-smartsolver`).
+* **Windows:** Download and run `PR-SmartSolver-Setup-2.1.0.exe` (creates Desktop and Start Menu shortcuts).
+* **macOS:** Download `PR-SmartSolver-2.1.0-macOS.dmg` and drag **PR-SmartSolver.app** into **Applications**.
 
 
 ## Virtual Environment Setup
