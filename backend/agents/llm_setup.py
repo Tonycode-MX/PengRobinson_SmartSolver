@@ -1,10 +1,5 @@
 from typing import Any, Tuple
 
-from langchain_anthropic import ChatAnthropic
-from langchain_google_genai import ChatGoogleGenerativeAI
-from langchain_groq import ChatGroq
-from langchain_openai import ChatOpenAI
-
 
 def _openai_supports_temperature(model: str) -> bool:
     """Reasoning/o-series and gpt-5 models on OpenAI may reject explicit temperature=0."""
@@ -27,6 +22,8 @@ def create_llm(provider: str, api_key: str, model: str) -> Any:
         raise ValueError(f"No se proporcionó llave API para el proveedor '{provider}'.")
 
     if provider == "groq":
+        from langchain_groq import ChatGroq
+
         return ChatGroq(
             model_name=model,
             temperature=0,
@@ -36,6 +33,8 @@ def create_llm(provider: str, api_key: str, model: str) -> Any:
         )
 
     if provider == "gemini":
+        from langchain_google_genai import ChatGoogleGenerativeAI
+
         return ChatGoogleGenerativeAI(
             model=model,
             temperature=0,
@@ -44,6 +43,8 @@ def create_llm(provider: str, api_key: str, model: str) -> Any:
         )
 
     if provider == "openai":
+        from langchain_openai import ChatOpenAI
+
         kwargs = {
             "model": model,
             "api_key": key,
@@ -54,6 +55,8 @@ def create_llm(provider: str, api_key: str, model: str) -> Any:
         return ChatOpenAI(**kwargs)
 
     if provider == "anthropic":
+        from langchain_anthropic import ChatAnthropic
+
         return ChatAnthropic(
             model=model,
             temperature=0,

@@ -33,15 +33,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
-# Importaciones del proyecto
-from agents.llm_setup import classify_failover_error
-from agents.orchestrator import (
-    clear_executor_cache,
-    extract_text_output,
-    get_orchestrator_executor,
-)
-from grapher.processes_plot import reset_plot_context
-from utils.callbacks import WebTerminalLogger
+# Importaciones ligeras para arranque instantáneo (los módulos pesados de IA/física se cargan bajo demanda)
 from utils.config_manager import (
     PROVIDER_METADATA,
     ProviderVerificationError,
@@ -54,6 +46,28 @@ from utils.config_manager import (
     update_priority_order,
 )
 from utils.path import obtener_ruta
+
+
+def _get_orchestrator_executor(provider: str, api_key: str, model: str):
+    """Carga perezosa del orquestador (expuesto a nivel módulo para pruebas y caching)."""
+    from agents.orchestrator import get_orchestrator_executor
+
+    return get_orchestrator_executor(provider, api_key, model)
+
+
+def _clear_executor_cache_if_loaded() -> None:
+    if "agents.orchestrator" in sys.modules:
+        sys.modules["agents.orchestrator"].clear_executor_cache()
+
+
+def _prewarm_simulation_engine() -> None:
+    """Precalienta en segundo plano CoolProp/SciPy/Plotly después de abrir la ventana."""
+    try:
+        time.sleep(0.4)
+        import agents.orchestrator  # noqa: F401
+        import grapher.processes_plot  # noqa: F401
+    except Exception:
+        pass
 
 
 APP_VERSION = "2.1.0"
@@ -146,7 +160,7 @@ def save_provider_key_endpoint(provider: str, payload: ApiKeyPayload):
     """Verifica la API key contra el proveedor, lista modelos, auto-selecciona el más básico y guarda localmente."""
     try:
         settings = set_provider_key(provider, payload.api_key)
-        clear_executor_cache()
+        _clear_executor_cache_if_loaded()
         return {"status": "success", "settings": settings}
     except (ProviderVerificationError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -157,7 +171,7 @@ def delete_provider_key_endpoint(provider: str):
     """Elimina la API key de un proveedor y lo devuelve bloqueado al fondo de la lista."""
     try:
         settings = delete_provider_key(provider)
-        clear_executor_cache()
+        _clear_executor_cache_if_loaded()
         return {"status": "success", "settings": settings}
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -204,7 +218,6 @@ def solve_thermo_endpoint(request: QueryRequest):
     Si el proveedor activo alcanza límite de tokens/cuota o falla de forma recuperable,
     cambia automáticamente al siguiente proveedor con llave sin lanzar error al usuario.
     """
-    logger = WebTerminalLogger()
     chain = get_active_provider_chain()
 
     if not chain:
@@ -220,6 +233,13 @@ def solve_thermo_endpoint(request: QueryRequest):
             "plotly_data": {},
         }
 
+    # Importación perezosa para mantener el arranque de la ventana en < 1 segundo
+    from agents.llm_setup import classify_failover_error
+    from agents.orchestrator import extract_text_output
+    from grapher.processes_plot import reset_plot_context
+    from utils.callbacks import WebTerminalLogger
+
+    logger = WebTerminalLogger()
     failover_events: List[str] = []
     failure_summaries: List[str] = []
 
@@ -234,7 +254,7 @@ def solve_thermo_endpoint(request: QueryRequest):
         plot_holder = reset_plot_context()
 
         try:
-            executor = get_orchestrator_executor(provider, api_key, model)
+            executor = _get_orchestrator_executor(provider, api_key, model)
             response = executor.invoke(
                 {"input": request.prompt},
                 config={"callbacks": [logger]},
@@ -322,7 +342,7 @@ def _wait_for_server(port: int, timeout_s: float = 12.0) -> bool:
                 if resp.status == 200:
                     return True
         except Exception:
-            time.sleep(0.1)
+            time.sleep(0.05)
     return False
 
 
@@ -349,6 +369,9 @@ def launch_desktop_app() -> None:
 
     _wait_for_server(port)
     print(f"🤖 {APP_TITLE} v{APP_VERSION} corriendo en {url}")
+
+    # Precalentar módulos de IA y termodinámica en segundo plano sin bloquear la ventana
+    threading.Thread(target=_prewarm_simulation_engine, name="engine-prewarm", daemon=True).start()
 
     if not force_browser:
         try:
